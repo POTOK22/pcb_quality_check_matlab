@@ -1,4 +1,4 @@
-function [odebrane, S] = dd_kanal(dane, k, strumien, idObrazu)
+function [bajtyOdebrane, statystyki] = dd_kanal(bajtyPliku, parametryKanalu, strumienLosowy, idObrazu)
 % Kanal transmisyjny z ramkowaniem (offline, bez PLC i Factory I/O):
 %
 %   nadajnik  -> ramkuj: bajty pliku dzielone na ramki z CRC-32
@@ -11,171 +11,188 @@ function [odebrane, S] = dd_kanal(dane, k, strumien, idObrazu)
 %   4 id obrazu (0-255) | 5-8 numer ramki (od 1) | 9-10 dlugosc danych
 % Przy RAMKA_DANE = 1446 cala ramka (1460 B) miesci sie w jednym segmencie TCP.
 %
-% Wejscie:  dane - bajty pliku (uint8), k - cfg.KANAL,
-%           strumien - RandStream dla powtarzalnosci ([] = rand), idObrazu
-% Wyjscie:  odebrane - bajty po stronie odbiorczej (ta sama dlugosc; brakujace
-%           ramki = zera), S - statystyki: ramki, bajty na linii, narzut,
+% Wejscie:  bajtyPliku - bajty pliku (uint8), parametryKanalu - cfg.KANAL,
+%           strumienLosowy - RandStream dla powtarzalnosci ([] = rand), idObrazu
+% Wyjscie:  bajtyOdebrane - bajty po stronie odbiorczej (ta sama dlugosc;
+%           brakujace ramki = zera), statystyki - ramki, bajty na linii, narzut,
 %           retransmisje, odrzucone przez CRC, utracone, kompletny
-    if nargin < 3, strumien = []; end
+    if nargin < 3, strumienLosowy = []; end
     if nargin < 4, idObrazu = 0; end
 
-    R = ramkuj(dane, idObrazu, k.RAMKA_DANE);
-    odebranaRamka = zeros(R.L, R.N, 'uint8');
-    jest = false(1, R.N);
-    S = struct('ramki', R.N, 'bajty_dane', R.rozmiar, 'bajty_linia', 0, 'narzut_proc', 0, ...
+    nadane = ramkuj(bajtyPliku, idObrazu, parametryKanalu.RAMKA_DANE);
+    daneOdebranychRamek = zeros(nadane.maksDaneRamki, nadane.liczbaRamek, 'uint8');
+    czyOdebrana = false(1, nadane.liczbaRamek);
+    statystyki = struct('ramki', nadane.liczbaRamek, 'bajty_dane', nadane.rozmiarPliku, ...
+        'bajty_linia', 0, 'narzut_proc', 0, ...
         'rundy_retransmisji', 0, 'ramki_powtorzone', 0, 'odrzucone_crc', 0, ...
         'utracone', 0, 'bledy_bitowe', 0, 'nieodebrane', 0, 'kompletny', false);
 
-    doWyslania = 1:R.N;
-    runda = 0;
+    ramkiDoWyslania = 1:nadane.liczbaRamek;
+    rundaRetransmisji = 0;
     while true
         % nadawanie
-        H = R.H(:,doWyslania);  P = R.P(:,doWyslania);  C = R.C(:,doWyslania);
-        dl = R.dl(doWyslania);
-        S.bajty_linia = S.bajty_linia + sum(dl + 14);
+        naglowki = nadane.naglowki(:, ramkiDoWyslania);
+        daneRamek = nadane.daneRamek(:, ramkiDoWyslania);
+        sumyCrc = nadane.sumyCrc(:, ramkiDoWyslania);
+        dlugosciDanych = nadane.dlugosciDanych(ramkiDoWyslania);
+        statystyki.bajty_linia = statystyki.bajty_linia + sum(dlugosciDanych + 14);
 
         % kanal
-        utracona = (losuj(strumien, numel(doWyslania)) < k.P_UTRATY).';
-        [H, P, C, ileBledow] = bledyBitowe(H, P, C, dl, k.BER, strumien);
-        S.bledy_bitowe = S.bledy_bitowe + ileBledow;
+        czyUtracona = (losuj(strumienLosowy, numel(ramkiDoWyslania)) < parametryKanalu.P_UTRATY).';
+        [naglowki, daneRamek, sumyCrc, liczbaBledow] = bledyBitowe(naglowki, daneRamek, sumyCrc, ...
+            dlugosciDanych, parametryKanalu.BER, strumienLosowy);
+        statystyki.bledy_bitowe = statystyki.bledy_bitowe + liczbaBledow;
 
         % odbior
-        [ok, nr] = sprawdzRamki(H, P, C, dl);
-        ok = ok & ~utracona;
-        S.utracone = S.utracone + sum(utracona);
-        S.odrzucone_crc = S.odrzucone_crc + sum(~ok & ~utracona);
-        odebranaRamka(:, nr(ok)) = P(:, ok);
-        jest(nr(ok)) = true;
+        [czyPoprawna, numeryRamek] = sprawdzRamki(naglowki, daneRamek, sumyCrc, dlugosciDanych);
+        czyPoprawna = czyPoprawna & ~czyUtracona;
+        statystyki.utracone = statystyki.utracone + sum(czyUtracona);
+        statystyki.odrzucone_crc = statystyki.odrzucone_crc + sum(~czyPoprawna & ~czyUtracona);
+        daneOdebranychRamek(:, numeryRamek(czyPoprawna)) = daneRamek(:, czyPoprawna);
+        czyOdebrana(numeryRamek(czyPoprawna)) = true;
 
         % ARQ
-        doWyslania = find(~jest);
-        if isempty(doWyslania) || ~k.ARQ || runda >= k.MAKS_RETRANSMISJI, break; end
-        runda = runda + 1;
-        S.ramki_powtorzone = S.ramki_powtorzone + numel(doWyslania);
+        ramkiDoWyslania = find(~czyOdebrana);
+        if isempty(ramkiDoWyslania) || ~parametryKanalu.ARQ || ...
+                rundaRetransmisji >= parametryKanalu.MAKS_RETRANSMISJI
+            break;
+        end
+        rundaRetransmisji = rundaRetransmisji + 1;
+        statystyki.ramki_powtorzone = statystyki.ramki_powtorzone + numel(ramkiDoWyslania);
     end
 
-    S.rundy_retransmisji = runda;
-    S.nieodebrane = sum(~jest);
-    S.kompletny = all(jest);
-    S.narzut_proc = 100 * (S.bajty_linia / max(R.rozmiar, 1) - 1);
-    odebrane = reshape(odebranaRamka(1:R.rozmiar), [], 1);
+    statystyki.rundy_retransmisji = rundaRetransmisji;
+    statystyki.nieodebrane = sum(~czyOdebrana);
+    statystyki.kompletny = all(czyOdebrana);
+    statystyki.narzut_proc = 100 * (statystyki.bajty_linia / max(nadane.rozmiarPliku, 1) - 1);
+    bajtyOdebrane = reshape(daneOdebranychRamek(1:nadane.rozmiarPliku), [], 1);
 end
 
 %% Nadajnik
-function R = ramkuj(dane, idObrazu, L)
-% Ramki jako kolumny: H naglowki (10 x N), P dane (L x N, ostatnia dopelniona
-% zerami), C sumy CRC-32 (4 x N), dl dlugosci danych.
-    dane = uint8(dane(:));
-    n = numel(dane);
-    N = max(1, ceil(n / L));
-    P = zeros(L, N, 'uint8');
-    P(1:n) = dane;
-    dl = repmat(L, 1, N);
-    dl(N) = n - (N-1)*L;
+function nadane = ramkuj(bajtyPliku, idObrazu, maksDaneRamki)
+% Ramki jako kolumny: naglowki (10 x N), daneRamek (maksDaneRamki x N, ostatnia
+% dopelniona zerami), sumyCrc - CRC-32 (4 x N), dlugosciDanych (1 x N).
+    bajtyPliku = uint8(bajtyPliku(:));
+    rozmiarPliku = numel(bajtyPliku);
+    liczbaRamek = max(1, ceil(rozmiarPliku / maksDaneRamki));
+    daneRamek = zeros(maksDaneRamki, liczbaRamek, 'uint8');
+    daneRamek(1:rozmiarPliku) = bajtyPliku;
+    dlugosciDanych = repmat(maksDaneRamki, 1, liczbaRamek);
+    dlugosciDanych(liczbaRamek) = rozmiarPliku - (liczbaRamek-1)*maksDaneRamki;
 
-    H = zeros(10, N, 'uint8');
-    H(1,:) = 165;  H(2,:) = 90;            % 0xA5 0x5A
-    H(3,N) = 1;                            % ostatnia ramka
-    H(4,:) = mod(idObrazu, 256);
-    H(5:8,:) = naBajty(uint32(1:N), 4);
-    H(9:10,:) = naBajty(uint32(dl), 2);
+    naglowki = zeros(10, liczbaRamek, 'uint8');
+    naglowki(1,:) = 165;  naglowki(2,:) = 90;            % 0xA5 0x5A
+    naglowki(3,liczbaRamek) = 1;                         % ostatnia ramka
+    naglowki(4,:) = mod(idObrazu, 256);
+    naglowki(5:8,:) = naBajty(uint32(1:liczbaRamek), 4);
+    naglowki(9:10,:) = naBajty(uint32(dlugosciDanych), 2);
 
-    R = struct('H', H, 'P', P, 'C', crcRamek(H, P, dl), 'dl', dl, 'N', N, 'L', L, 'rozmiar', n);
+    nadane = struct('naglowki', naglowki, 'daneRamek', daneRamek, ...
+        'sumyCrc', crcRamek(naglowki, daneRamek, dlugosciDanych), ...
+        'dlugosciDanych', dlugosciDanych, 'liczbaRamek', liczbaRamek, ...
+        'maksDaneRamki', maksDaneRamki, 'rozmiarPliku', rozmiarPliku);
 end
 
 %% Kanal
-function [H, P, C, ile] = bledyBitowe(H, P, C, dl, BER, strumien)
+function [naglowki, daneRamek, sumyCrc, liczbaBledow] = bledyBitowe(naglowki, daneRamek, sumyCrc, ...
+        dlugosciDanych, BER, strumienLosowy)
 % Odwraca bity na linii niezaleznie z prawdopodobienstwem BER. Pozycje bledow
 % losowane jako odstepy geometryczne, wiec nie trzeba losowac kazdego bitu.
-    ile = 0;
+    liczbaBledow = 0;
     if BER <= 0, return; end
-    w = 14 + dl;                           % bajty kazdej ramki na linii
-    bity = 8 * sum(w);
-    poz = [];  ost = 0;
-    while ost < bity
-        m = ceil(bity*BER + 5*sqrt(bity*BER) + 10);
-        p = ost + cumsum(floor(log(losuj(strumien, m)) / log1p(-BER)) + 1);
-        poz = [poz; p(p <= bity)]; %#ok<AGROW>
-        ost = p(end);
+    bajtyRamkiNaLinii = 14 + dlugosciDanych;
+    liczbaBitow = 8 * sum(bajtyRamkiNaLinii);
+    pozycjeBledow = [];  ostatniaPozycja = 0;
+    while ostatniaPozycja < liczbaBitow
+        liczbaLosowan = ceil(liczbaBitow*BER + 5*sqrt(liczbaBitow*BER) + 10);
+        nowePozycje = ostatniaPozycja + cumsum(floor(log(losuj(strumienLosowy, liczbaLosowan)) / log1p(-BER)) + 1);
+        pozycjeBledow = [pozycjeBledow; nowePozycje(nowePozycje <= liczbaBitow)]; %#ok<AGROW>
+        ostatniaPozycja = nowePozycje(end);
     end
-    ile = numel(poz);
-    koniec = cumsum(w);
-    r = 1;
-    for e = 1:ile                          % pozycje rosna: jedno przejscie po ramkach
-        bajt = floor((poz(e) - 1) / 8) + 1;
-        maska = uint8(2^mod(poz(e) - 1, 8));
-        while bajt > koniec(r), r = r + 1; end
-        b = bajt - (koniec(r) - w(r));     % bajt w ramce (kolejnosc na linii)
-        if b <= 10
-            H(b,r) = bitxor(H(b,r), maska);
-        elseif b <= 10 + dl(r)
-            P(b-10,r) = bitxor(P(b-10,r), maska);
+    liczbaBledow = numel(pozycjeBledow);
+    koniecRamki = cumsum(bajtyRamkiNaLinii);
+    nrRamki = 1;
+    for nrBledu = 1:liczbaBledow           % pozycje rosna: jedno przejscie po ramkach
+        nrBajtuNaLinii = floor((pozycjeBledow(nrBledu) - 1) / 8) + 1;
+        maskaBitu = uint8(2^mod(pozycjeBledow(nrBledu) - 1, 8));
+        while nrBajtuNaLinii > koniecRamki(nrRamki), nrRamki = nrRamki + 1; end
+        bajtWRamce = nrBajtuNaLinii - (koniecRamki(nrRamki) - bajtyRamkiNaLinii(nrRamki));
+        dlugosc = dlugosciDanych(nrRamki);
+        if bajtWRamce <= 10
+            naglowki(bajtWRamce,nrRamki) = bitxor(naglowki(bajtWRamce,nrRamki), maskaBitu);
+        elseif bajtWRamce <= 10 + dlugosc
+            daneRamek(bajtWRamce-10,nrRamki) = bitxor(daneRamek(bajtWRamce-10,nrRamki), maskaBitu);
         else
-            C(b-10-dl(r),r) = bitxor(C(b-10-dl(r),r), maska);
+            sumyCrc(bajtWRamce-10-dlugosc,nrRamki) = bitxor(sumyCrc(bajtWRamce-10-dlugosc,nrRamki), maskaBitu);
         end
     end
 end
 
 %% Odbiornik
-function [ok, nr] = sprawdzRamki(H, P, C, dlNaLinii)
+function [czyPoprawna, numeryRamek] = sprawdzRamki(naglowki, daneRamek, sumyCrc, dlugosciNaLinii)
 % Ramka jest dobra, gdy zgadza sie synchronizacja, dlugosc i CRC-32.
 % Blad w polu dlugosci przesuwa miejsce, z ktorego odbiornik czyta CRC,
-% wiec taka ramka zawsze odpada - tu zapisane wprost przez dlNaLinii.
-    nr = double(H(5,:))*2^24 + double(H(6,:))*2^16 + double(H(7,:))*2^8 + double(H(8,:));
-    dl = double(H(9,:))*256 + double(H(10,:));
-    ok = H(1,:) == 165 & H(2,:) == 90 & dl == dlNaLinii;
-    if any(ok)
-        ok(ok) = all(crcRamek(H(:,ok), P(:,ok), dl(ok)) == C(:,ok), 1);
+% wiec taka ramka zawsze odpada - tu zapisane wprost przez dlugosciNaLinii.
+    numeryRamek = double(naglowki(5,:))*2^24 + double(naglowki(6,:))*2^16 + ...
+        double(naglowki(7,:))*2^8 + double(naglowki(8,:));
+    dlugosciZNaglowka = double(naglowki(9,:))*256 + double(naglowki(10,:));
+    czyPoprawna = naglowki(1,:) == 165 & naglowki(2,:) == 90 & dlugosciZNaglowka == dlugosciNaLinii;
+    if any(czyPoprawna)
+        czyPoprawna(czyPoprawna) = all(crcRamek(naglowki(:,czyPoprawna), daneRamek(:,czyPoprawna), ...
+            dlugosciZNaglowka(czyPoprawna)) == sumyCrc(:,czyPoprawna), 1);
     end
 end
 
 %% CRC-32
-function C = crcRamek(H, P, dl)
+function sumyCrc = crcRamek(naglowki, daneRamek, dlugosciDanych)
 % CRC-32 naglowka i danych kazdej ramki jako 4 bajty (4 x N).
 % Pelne ramki liczone razem (wektorowo), krotsze osobno (zwykle tylko ostatnia).
-    c = zeros(1, size(H, 2), 'uint32');
-    pelne = dl == size(P, 1);
-    if any(pelne), c(pelne) = crc32([H(:,pelne); P(:,pelne)]); end
-    for j = find(~pelne)
-        c(j) = crc32([H(:,j); P(1:dl(j), j)]);
+    crcLiczbowo = zeros(1, size(naglowki, 2), 'uint32');
+    czyPelna = dlugosciDanych == size(daneRamek, 1);
+    if any(czyPelna)
+        crcLiczbowo(czyPelna) = crc32([naglowki(:,czyPelna); daneRamek(:,czyPelna)]);
     end
-    C = naBajty(c, 4);
+    for nrRamki = find(~czyPelna)
+        crcLiczbowo(nrRamki) = crc32([naglowki(:,nrRamki); daneRamek(1:dlugosciDanych(nrRamki), nrRamki)]);
+    end
+    sumyCrc = naBajty(crcLiczbowo, 4);
 end
 
-function c = crc32(M)
-% CRC-32 (IEEE 802.3, jak w Ethernet, ZIP i PNG) kazdej kolumny M (uint8).
+function crc = crc32(kolumnyBajtow)
+% CRC-32 (IEEE 802.3, jak w Ethernet, ZIP i PNG) kazdej kolumny (uint8).
 % Wzorzec: crc32('123456789') = 0xCBF43926.
-    persistent T
-    if isempty(T)
-        T = zeros(1, 256, 'uint32');
-        for n = 0:255
-            r = uint32(n);
-            for b = 1:8
-                if bitand(r, 1), r = bitxor(bitshift(r, -1), uint32(hex2dec('EDB88320')));
-                else, r = bitshift(r, -1);
+    persistent tablicaCrc
+    if isempty(tablicaCrc)
+        tablicaCrc = zeros(1, 256, 'uint32');
+        for bajt = 0:255
+            reszta = uint32(bajt);
+            for nrBitu = 1:8
+                if bitand(reszta, 1), reszta = bitxor(bitshift(reszta, -1), uint32(hex2dec('EDB88320')));
+                else, reszta = bitshift(reszta, -1);
                 end
             end
-            T(n+1) = r;
+            tablicaCrc(bajt+1) = reszta;
         end
     end
-    c = repmat(uint32(hex2dec('FFFFFFFF')), 1, size(M, 2));
-    for i = 1:size(M, 1)
-        c = bitxor(bitshift(c, -8), T(double(bitand(bitxor(c, uint32(M(i,:))), uint32(255))) + 1));
+    crc = repmat(uint32(hex2dec('FFFFFFFF')), 1, size(kolumnyBajtow, 2));
+    for nrWiersza = 1:size(kolumnyBajtow, 1)
+        indeks = double(bitand(bitxor(crc, uint32(kolumnyBajtow(nrWiersza,:))), uint32(255))) + 1;
+        crc = bitxor(bitshift(crc, -8), tablicaCrc(indeks));
     end
-    c = bitxor(c, uint32(hex2dec('FFFFFFFF')));
+    crc = bitxor(crc, uint32(hex2dec('FFFFFFFF')));
 end
 
 %% Pomocnicze
-function B = naBajty(x, k)
-% liczby uint32 (wiersz) -> k bajtow big-endian (k x numel(x))
-    B = zeros(k, numel(x), 'uint8');
-    for j = 1:k
-        B(j,:) = uint8(bitand(bitshift(x, -8*(k-j)), uint32(255)));
+function bajty = naBajty(liczby, liczbaBajtow)
+% liczby uint32 (wiersz) -> liczbaBajtow bajtow big-endian (liczbaBajtow x numel(liczby))
+    bajty = zeros(liczbaBajtow, numel(liczby), 'uint8');
+    for nrBajtu = 1:liczbaBajtow
+        bajty(nrBajtu,:) = uint8(bitand(bitshift(liczby, -8*(liczbaBajtow-nrBajtu)), uint32(255)));
     end
 end
 
-function x = losuj(strumien, n)
-    if isempty(strumien), x = rand(n, 1);
-    else, x = rand(strumien, n, 1);
+function liczbyLosowe = losuj(strumienLosowy, ile)
+    if isempty(strumienLosowy), liczbyLosowe = rand(ile, 1);
+    else, liczbyLosowe = rand(strumienLosowy, ile, 1);
     end
 end

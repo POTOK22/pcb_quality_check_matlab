@@ -14,51 +14,51 @@
 % Testy: dd_test_kanalu (sam kanal), dd_test_zgodnosci (dwa ostatnie przebiegi).
 
 clear; clc; close all;
-korzen = dd_sciezki();
+folderGlowny = dd_sciezki();
 cfg = dd_konfiguracja();
 
 %% 1. Dane: zdjecia PCB i adnotacje wad (COCO)
-[pliki, folder] = dd_akwizycja(cfg);
+[pliki, folderObrazow] = dd_akwizycja(cfg);
 if isempty(pliki), return; end
-n = numel(pliki);
-roi = dd_wczytaj_adnotacje(folder);
-fprintf('Obrazy: %d, adnotacje COCO dla %d obrazow.\n', n, roi.Count);
+liczbaObrazow = numel(pliki);
+prostokatyWad = dd_wczytaj_adnotacje(folderObrazow);
+fprintf('Obrazy: %d, adnotacje COCO dla %d obrazow.\n', liczbaObrazow, prostokatyWad.Count);
 
-katalog = fullfile(korzen, cfg.FOLDER_WYNIKOW, ['DefectDet_wyniki_' datestr(now, 'yyyymmdd_HHMMSS')]);
-katalogTmp = fullfile(katalog, '_tmp');
-katalogPrzykladow = fullfile(katalog, 'przyklady');
-mkdir(katalog);  mkdir(katalogTmp);
+katalogWynikow = fullfile(folderGlowny, cfg.FOLDER_WYNIKOW, ['DefectDet_wyniki_' datestr(now, 'yyyymmdd_HHMMSS')]);
+katalogTymczasowy = fullfile(katalogWynikow, '_tmp');
+katalogPrzykladow = fullfile(katalogWynikow, 'przyklady');
+mkdir(katalogWynikow);  mkdir(katalogTymczasowy);
 if cfg.ZAPISZ_PRZYKLADY, mkdir(katalogPrzykladow); end
-fprintf('Wyniki: %s\n', katalog);
+fprintf('Wyniki: %s\n', katalogWynikow);
 
 %% 2. Jakosc obrazu po kompresji: rozmiar, PSNR, SSIM, przeplywnosc
 maSSIM = exist('ssim', 'file') == 2;
 if ~maSSIM
     warning('Brak funkcji ssim (Image Processing Toolbox) - kolumna SSIM bedzie NaN.');
 end
-wyniki = cell(n, 1);
-for i = 1:n
-    fprintf('[%d/%d] %s\n', i, n, pliki(i).name);
-    wyniki{i} = dd_przetworz_obraz(pliki(i), i, roi, maSSIM, cfg, katalogTmp, katalogPrzykladow);
+rekordy = cell(liczbaObrazow, 1);
+for nrObrazu = 1:liczbaObrazow
+    fprintf('[%d/%d] %s\n', nrObrazu, liczbaObrazow, pliki(nrObrazu).name);
+    rekordy{nrObrazu} = dd_przetworz_obraz(pliki(nrObrazu), nrObrazu, prostokatyWad, maSSIM, cfg, katalogTymczasowy, katalogPrzykladow);
 end
-wyniki = vertcat(wyniki{:});
-if isempty(wyniki)
+rekordy = vertcat(rekordy{:});
+if isempty(rekordy)
     error('Nie przetworzono zadnego obrazu. Sprawdz folder obrazow.');
 end
-T = struct2table(wyniki);
-[S, A, J, qKompromis] = dd_statystyka(T, cfg);
-dd_raport(T, S, A, J, qKompromis, n, cfg, katalog);
+pomiary = struct2table(rekordy);
+[statystyka, kompromis, statystykaJpeg, jakoscKompromisu] = dd_statystyka(pomiary, cfg);
+dd_raport(pomiary, statystyka, kompromis, statystykaJpeg, jakoscKompromisu, liczbaObrazow, cfg, katalogWynikow);
 
 %% 3. Detekcja wad (Etap 1) oraz wplyw kompresji i kanalu na detekcje (Etap 2)
-plikModelu = fullfile(korzen, cfg.PLIK_MODELU);
+plikModelu = fullfile(folderGlowny, cfg.PLIK_MODELU);
 if cfg.DETEKCJA && ~exist(plikModelu, 'file')
     fprintf('Brak modelu detekcji - uruchom dd_trenuj_detektor(''images'').\n');
 elseif cfg.DETEKCJA
     try
-        mdl = load(plikModelu);
-        disp(dd_ocena_detekcji(folder, mdl.model, "test", katalog));
+        zawartoscPliku = load(plikModelu);
+        disp(dd_ocena_detekcji(folderObrazow, zawartoscPliku.model, "test", katalogWynikow));
         if cfg.ETAP2
-            dd_etap2(folder, mdl.model, cfg, katalog);
+            dd_etap2(folderObrazow, zawartoscPliku.model, cfg, katalogWynikow);
         end
     catch ME
         warning('Detekcja przerwana:\n%s', getReport(ME, 'extended', 'hyperlinks', 'off'));
@@ -66,9 +66,9 @@ elseif cfg.DETEKCJA
 end
 
 %% 4. Podsumowanie
-try, rmdir(katalogTmp, 's'); catch, end
-fprintf('\nKONIEC. Wyniki zapisano w:\n%s\n', katalog);
-if ~isnan(qKompromis)
-    fprintf('Kompromis PSNR / przeplywnosc: JPEG Quality = %g\n', qKompromis);
+try, rmdir(katalogTymczasowy, 's'); catch, end
+fprintf('\nKONIEC. Wyniki zapisano w:\n%s\n', katalogWynikow);
+if ~isnan(jakoscKompromisu)
+    fprintf('Kompromis PSNR / przeplywnosc: JPEG Quality = %g\n', jakoscKompromisu);
 end
-disp(S);
+disp(statystyka);

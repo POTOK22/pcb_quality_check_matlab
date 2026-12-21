@@ -1,84 +1,94 @@
-function B = dd_badanie_kompresji(folder, model, cfg, katalogTmp, maxObrazow)
+function badanie = dd_badanie_kompresji(folderObrazow, model, cfg, katalogTymczasowy, maksObrazow)
 % Etap 2: detekcja i decyzja na obrazach po kompresji (tylko zbior testowy).
 % Kazdy obraz: oryginal + JPEG(Q) + PNG + TIFF bez kompresji (odpowiednik RAW).
-% B.det:     wszystkie detekcje (obraz, wariant, pewnosc, klasa, TP)
-% B.pomiary: rozmiar, czasy i decyzja dla pary obraz-wariant
-% B.nGT:     liczba wad (obrazy x klasy)
+% badanie.detekcje:      wszystkie detekcje (obraz, wariant, pewnosc, klasa, TP)
+% badanie.pomiary:       rozmiar, czasy i decyzja dla pary obraz-wariant
+% badanie.liczbaWadCoco: liczba wad wzorcowych (obrazy x klasy)
 % Gdy cfg.KANAL.WLACZ: kazdy wariant przechodzi przez kanal z ramkowaniem
-% (dd_kanal), a B.pomiary ma dodatkowo statystyki ramek i retransmisji.
+% (dd_kanal), a badanie.pomiary ma dodatkowo statystyki ramek i retransmisji.
 % Obraz, ktorego nie da sie zdekodowac, dostaje decyzje NOK (plytka do ponownej
 % kontroli - brak obrazu nie moze przepuscic wadliwej plytki).
-    if nargin < 5, maxObrazow = Inf; end
-    [zbior, klasy] = dd_wczytaj_coco(folder);
+    if nargin < 5, maksObrazow = Inf; end
+    [zbior, klasy] = dd_wczytaj_coco(folderObrazow);
     zbior = zbior([zbior.czesc] == "test");
-    zbior = zbior(1:min(end, maxObrazow));
-    prog = progDecyzji(cfg, model);
-    kanal = [];
-    if isfield(cfg, 'KANAL') && cfg.KANAL.WLACZ, kanal = cfg.KANAL; end
-    strumien = RandStream('mt19937ar', 'Seed', 2);   % powtarzalne bledy w kanale
+    zbior = zbior(1:min(end, maksObrazow));
+    progDecyzji = wybierzProgDecyzji(cfg, model);
+    parametryKanalu = [];
+    if isfield(cfg, 'KANAL') && cfg.KANAL.WLACZ, parametryKanalu = cfg.KANAL; end
+    strumienLosowy = RandStream('mt19937ar', 'Seed', 2);   % powtarzalne bledy w kanale
 
-    Q = sort(cfg.JAKOSCI_JPEG);
-    war = ["oryginal", "JPEG_" + Q, "PNG", "RAW"];
-    typ = ["", repmat("JPEG", 1, numel(Q)), "PNG_ponowny", "TIFF_brak_kompresji"];
-    qq  = [NaN, Q, NaN, NaN];
+    jakosci = sort(cfg.JAKOSCI_JPEG);
+    nazwyWariantow = ["oryginal", "JPEG_" + jakosci, "PNG", "RAW"];
+    formatyPlikow  = ["", repmat("JPEG", 1, numel(jakosci)), "PNG_ponowny", "TIFF_brak_kompresji"];
+    jakosciJpeg    = [NaN, jakosci, NaN, NaN];      % NaN = wariant bez parametru Quality
 
-    det = {};  pom = {};
-    B.nGT = zeros(numel(zbior), numel(klasy));
-    I = imread(fullfile(folder, zbior(1).plik));
-    dd_detekcja(I, model);               % rozgrzewka, zeby nie zawyzyc 1. czasu
-    for i = 1:numel(zbior)
-        fprintf('[kompresja %d/%d] %s\n', i, numel(zbior), zbior(i).plik);
-        I = imread(fullfile(folder, zbior(i).plik));
-        kg = klasy(zbior(i).klasa);
-        B.nGT(i,:) = sum(kg(:) == klasy, 1);
-        for v = 1:numel(war)
-            czasy = [0 0];  bajty = NaN;  Sk = [];
-            if v == 1, J = I;
-            else, [J, bajty, ~, czasy, Sk] = dd_kompresja(I, char(typ(v)), qq(v), katalogTmp, kanal, strumien, i);
-            end
-            uszkodzony = ~isempty(Sk) && (~Sk.kompletny || ~Sk.dekodowanie_ok);
-            if v == 1 || typ(v) == "JPEG" || uszkodzony
-                t = tic;  D = dd_detekcja(J, model, 0.02);  tDet = toc(t);
-                D.TP = dd_dopasuj(D, zbior(i).bbox, kg);
-                if v == 1, D0 = D; tDet0 = tDet; end
-            elseif isequal(J, I)         % format bezstratny: ta sama detekcja
-                D = D0;  tDet = tDet0;
+    listaDetekcji = {};  listaPomiarow = {};
+    badanie.liczbaWadCoco = zeros(numel(zbior), numel(klasy));
+    obraz = imread(fullfile(folderObrazow, zbior(1).plik));
+    dd_detekcja(obraz, model);               % rozgrzewka, zeby nie zawyzyc 1. czasu
+    for nrObrazu = 1:numel(zbior)
+        fprintf('[kompresja %d/%d] %s\n', nrObrazu, numel(zbior), zbior(nrObrazu).plik);
+        obraz = imread(fullfile(folderObrazow, zbior(nrObrazu).plik));
+        klasyWzorca = klasy(zbior(nrObrazu).klasa);
+        badanie.liczbaWadCoco(nrObrazu,:) = sum(klasyWzorca(:) == klasy, 1);
+        for nrWariantu = 1:numel(nazwyWariantow)
+            czasy = [0 0];  rozmiarPlikuB = NaN;  statystykiKanalu = [];
+            if nrWariantu == 1
+                obrazOdebrany = obraz;
             else
-                error('Wariant %s nie jest bezstratny.', war(v));
+                [obrazOdebrany, rozmiarPlikuB, ~, czasy, statystykiKanalu] = dd_kompresja(obraz, ...
+                    char(formatyPlikow(nrWariantu)), jakosciJpeg(nrWariantu), katalogTymczasowy, ...
+                    parametryKanalu, strumienLosowy, nrObrazu);
             end
-            dec = dd_decyzja(D, prog, cfg.MAKS_WAD);
-            if ~isempty(Sk) && ~Sk.dekodowanie_ok, dec.wynik = "NOK"; end
-            z = D.pewnosc >= prog;
-            pom{end+1, 1} = table(i, string(zbior(i).plik), zbior(i).projekt, war(v), qq(v), ...
-                bajty, czasy(1), czasy(2), tDet, dec.wynik, dec.liczbaWad, dec.klasy, ...
-                sum(D.TP & z), sum(~D.TP & z), size(zbior(i).bbox, 1), 'VariableNames', ...
+            uszkodzony = ~isempty(statystykiKanalu) && ...
+                (~statystykiKanalu.kompletny || ~statystykiKanalu.dekodowanie_ok);
+            if nrWariantu == 1 || formatyPlikow(nrWariantu) == "JPEG" || uszkodzony
+                stoper = tic;  detekcje = dd_detekcja(obrazOdebrany, model, 0.02);  czasDetekcji = toc(stoper);
+                detekcje.TP = dd_dopasuj(detekcje, zbior(nrObrazu).bbox, klasyWzorca);
+                if nrWariantu == 1, detekcjeOryginalu = detekcje; czasDetekcjiOryginalu = czasDetekcji; end
+            elseif isequal(obrazOdebrany, obraz)     % format bezstratny: ta sama detekcja
+                detekcje = detekcjeOryginalu;  czasDetekcji = czasDetekcjiOryginalu;
+            else
+                error('Wariant %s nie jest bezstratny.', nazwyWariantow(nrWariantu));
+            end
+            decyzja = dd_decyzja(detekcje, progDecyzji, cfg.MAKS_WAD);
+            if ~isempty(statystykiKanalu) && ~statystykiKanalu.dekodowanie_ok, decyzja.wynik = "NOK"; end
+            powyzejProgu = detekcje.pewnosc >= progDecyzji;
+            listaPomiarow{end+1, 1} = table(nrObrazu, string(zbior(nrObrazu).plik), zbior(nrObrazu).projekt, ...
+                nazwyWariantow(nrWariantu), jakosciJpeg(nrWariantu), ...
+                rozmiarPlikuB, czasy(1), czasy(2), czasDetekcji, decyzja.wynik, decyzja.liczbaWad, decyzja.klasy, ...
+                sum(detekcje.TP & powyzejProgu), sum(~detekcje.TP & powyzejProgu), size(zbior(nrObrazu).bbox, 1), ...
+                'VariableNames', ...
                 {'obraz','plik','projekt','wariant','Q','bajty','t_kod_s','t_dekod_s','t_detekcja_s', ...
-                'decyzja','wykryte','klasy','trafne','falszywe','wady_COCO'});
-            pom{end} = [pom{end}, kolumnyKanalu(Sk, bajty)]; %#ok<AGROW>
-            D.obraz = repmat(i, height(D), 1);
-            D.wariant = repmat(war(v), height(D), 1);
-            det{end+1, 1} = D; %#ok<AGROW>
+                'decyzja','wykryte','klasy','trafne','falszywe','wady_COCO'}); %#ok<AGROW>
+            listaPomiarow{end} = [listaPomiarow{end}, kolumnyKanalu(statystykiKanalu, rozmiarPlikuB)];
+            detekcje.obraz = repmat(nrObrazu, height(detekcje), 1);
+            detekcje.wariant = repmat(nazwyWariantow(nrWariantu), height(detekcje), 1);
+            listaDetekcji{end+1, 1} = detekcje; %#ok<AGROW>
         end
     end
-    B.det = vertcat(det{:});
-    B.pomiary = vertcat(pom{:});
-    B.klasy = klasy;
-    B.prog = prog;
+    badanie.detekcje = vertcat(listaDetekcji{:});
+    badanie.pomiary = vertcat(listaPomiarow{:});
+    badanie.klasy = klasy;
+    badanie.progDecyzji = progDecyzji;
 end
 
-function K = kolumnyKanalu(Sk, bajty)
+function kolumny = kolumnyKanalu(statystykiKanalu, rozmiarPlikuB)
 % Statystyki kanalu dla jednego wiersza. Bez kanalu: na linii idzie sam plik.
-    if isempty(Sk)
-        K = table(bajty, 0, 0, 0, 0, 0, true, true);
+    if isempty(statystykiKanalu)
+        kolumny = table(rozmiarPlikuB, 0, 0, 0, 0, 0, true, true);
     else
-        K = table(Sk.bajty_linia, Sk.ramki, Sk.rundy_retransmisji, Sk.ramki_powtorzone, ...
-            Sk.odrzucone_crc, Sk.utracone, Sk.kompletny, Sk.dekodowanie_ok);
+        kolumny = table(statystykiKanalu.bajty_linia, statystykiKanalu.ramki, ...
+            statystykiKanalu.rundy_retransmisji, statystykiKanalu.ramki_powtorzone, ...
+            statystykiKanalu.odrzucone_crc, statystykiKanalu.utracone, ...
+            statystykiKanalu.kompletny, statystykiKanalu.dekodowanie_ok);
     end
-    K.Properties.VariableNames = {'bajty_linia','ramki','rundy_retransmisji','ramki_powtorzone', ...
+    kolumny.Properties.VariableNames = {'bajty_linia','ramki','rundy_retransmisji','ramki_powtorzone', ...
         'odrzucone_crc','utracone','kompletny','dekodowanie_ok'};
 end
 
-function p = progDecyzji(cfg, model)
-    p = cfg.PROG_DECYZJI;
-    if isempty(p), p = model.prog; end
+function prog = wybierzProgDecyzji(cfg, model)
+% cfg.PROG_DECYZJI, a gdy pusty - prog dobrany na walidacji i zapisany w modelu
+    prog = cfg.PROG_DECYZJI;
+    if isempty(prog), prog = model.prog; end
 end

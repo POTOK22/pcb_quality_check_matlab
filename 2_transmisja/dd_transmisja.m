@@ -1,4 +1,4 @@
-function [X, Z] = dd_transmisja(B, cfg, qMin)
+function [opoznienia, zalecenia] = dd_transmisja(badanie, cfg, minimalnaJakosc)
 % Model opoznienia inspekcji jednej plytki:
 %   T = kodowanie + przesyl + opoznienie sieci + dekodowanie + detekcja
 %   przesyl = 8 * bajty na linii / (przeplywnosc lacza * sprawnosc protokolu)
@@ -8,44 +8,53 @@ function [X, Z] = dd_transmisja(B, cfg, qMin)
 % wyslanie, czyli dodatkowo dwa razy opoznienie sieci.
 % Czasy kodowania, dekodowania i detekcji sa ZMIERZONE na tym komputerze,
 % a przesyl jest LICZONY. RAW: dane bez kodowania (czasy kodeka = 0).
-% X: tabela wariant x lacze. Z: zalecany wariant dla kazdego lacza.
-    p = B.pomiary(B.pomiary.wariant ~= "oryginal", :);
-    raw = p.wariant == "RAW";
-    p.t_kod_s(raw) = 0;  p.t_dekod_s(raw) = 0;
+% opoznienia: tabela wariant x lacze. zalecenia: zalecany wariant dla kazdego lacza.
+    pomiary = badanie.pomiary(badanie.pomiary.wariant ~= "oryginal", :);
+    czyRaw = pomiary.wariant == "RAW";
+    pomiary.t_kod_s(czyRaw) = 0;  pomiary.t_dekod_s(czyRaw) = 0;
     % Czas detekcji nie zalezy od Q (ten sam rozmiar obrazu), wiec dla kazdego
     % obrazu bierzemy mediane z wariantow - inaczej szum pomiaru wybieralby wariant.
-    for i = unique(p.obraz).'
-        p.t_detekcja_s(p.obraz == i) = median(p.t_detekcja_s(p.obraz == i));
+    for nrObrazu = unique(pomiary.obraz).'
+        tenObraz = pomiary.obraz == nrObrazu;
+        pomiary.t_detekcja_s(tenObraz) = median(pomiary.t_detekcja_s(tenObraz));
     end
-    war = unique(p.wariant, 'stable');
-    X = table();
-    for r = cfg.LACZE_MBPS
-        for w = war.'
-            a = p(p.wariant == w, :);
-            tPrz = 8 * a.bajty_linia / (r * 1e6 * cfg.SPRAWNOSC_PROTOKOLU);
-            tSieci = cfg.OPOZNIENIE_SIECI_S * (1 + 2 * a.rundy_retransmisji);
-            T = a.t_kod_s + tPrz + tSieci + a.t_dekod_s + a.t_detekcja_s;
-            pt = prctile(T, 95);
-            X = [X; table(r, w, a.Q(1), mean(a.bajty)/1024, ...
-                100*mean(a.bajty_linia ./ a.bajty - 1), mean(a.ramki_powtorzone), ...
-                sum(~a.kompletny), 1e3*median(a.t_kod_s), ...
-                1e3*median(tPrz), 1e3*median(a.t_dekod_s), 1e3*median(a.t_detekcja_s), ...
-                1e3*median(T), 1e3*pt, pt <= cfg.CZAS_CYKLU_S, ...
-                ((w == "RAW" || w == "PNG") && all(a.kompletny)) || a.Q(1) >= qMin, 'VariableNames', ...
+    warianty = unique(pomiary.wariant, 'stable');
+    opoznienia = table();
+    for przeplywnoscMbps = cfg.LACZE_MBPS
+        for wariant = warianty.'
+            pomiaryWariantu = pomiary(pomiary.wariant == wariant, :);
+            czasPrzesylu = 8 * pomiaryWariantu.bajty_linia / (przeplywnoscMbps * 1e6 * cfg.SPRAWNOSC_PROTOKOLU);
+            czasSieci = cfg.OPOZNIENIE_SIECI_S * (1 + 2 * pomiaryWariantu.rundy_retransmisji);
+            czasCalkowity = pomiaryWariantu.t_kod_s + czasPrzesylu + czasSieci + ...
+                pomiaryWariantu.t_dekod_s + pomiaryWariantu.t_detekcja_s;
+            czas95Percentyl = prctile(czasCalkowity, 95);
+            detekcjaUtrzymana = ((wariant == "RAW" || wariant == "PNG") && all(pomiaryWariantu.kompletny)) ...
+                || pomiaryWariantu.Q(1) >= minimalnaJakosc;
+            opoznienia = [opoznienia; table(przeplywnoscMbps, wariant, pomiaryWariantu.Q(1), ...
+                mean(pomiaryWariantu.bajty)/1024, ...
+                100*mean(pomiaryWariantu.bajty_linia ./ pomiaryWariantu.bajty - 1), ...
+                mean(pomiaryWariantu.ramki_powtorzone), sum(~pomiaryWariantu.kompletny), ...
+                1e3*median(pomiaryWariantu.t_kod_s), 1e3*median(czasPrzesylu), ...
+                1e3*median(pomiaryWariantu.t_dekod_s), 1e3*median(pomiaryWariantu.t_detekcja_s), ...
+                1e3*median(czasCalkowity), 1e3*czas95Percentyl, czas95Percentyl <= cfg.CZAS_CYKLU_S, ...
+                detekcjaUtrzymana, 'VariableNames', ...
                 {'lacze_Mbps','wariant','Q','rozmiar_KiB','narzut_linii_proc','ramki_powtorzone', ...
                 'obrazy_niekompletne','kodowanie_ms','przesyl_ms', ...
                 'dekodowanie_ms','detekcja_ms','razem_mediana_ms','razem_p95_ms', ...
                 'miesci_sie_w_cyklu','detekcja_utrzymana'})]; %#ok<AGROW>
         end
     end
-    Z = table();
-    for r = cfg.LACZE_MBPS
-        a = X(X.lacze_Mbps == r & X.detekcja_utrzymana & X.miesci_sie_w_cyklu, :);
-        if isempty(a)
-            Z = [Z; table(r, "brak", NaN, NaN, 'VariableNames', {'lacze_Mbps','zalecany','razem_p95_ms','zapas_ms'})]; %#ok<AGROW>
+    zalecenia = table();
+    for przeplywnoscMbps = cfg.LACZE_MBPS
+        kandydaci = opoznienia(opoznienia.lacze_Mbps == przeplywnoscMbps & ...
+            opoznienia.detekcja_utrzymana & opoznienia.miesci_sie_w_cyklu, :);
+        if isempty(kandydaci)
+            zalecenia = [zalecenia; table(przeplywnoscMbps, "brak", NaN, NaN, ...
+                'VariableNames', {'lacze_Mbps','zalecany','razem_p95_ms','zapas_ms'})]; %#ok<AGROW>
         else
-            [~, k] = min(a.razem_mediana_ms);
-            Z = [Z; table(r, a.wariant(k), a.razem_p95_ms(k), 1e3*cfg.CZAS_CYKLU_S - a.razem_p95_ms(k), ...
+            [~, najlepszy] = min(kandydaci.razem_mediana_ms);
+            zalecenia = [zalecenia; table(przeplywnoscMbps, kandydaci.wariant(najlepszy), ...
+                kandydaci.razem_p95_ms(najlepszy), 1e3*cfg.CZAS_CYKLU_S - kandydaci.razem_p95_ms(najlepszy), ...
                 'VariableNames', {'lacze_Mbps','zalecany','razem_p95_ms','zapas_ms'})]; %#ok<AGROW>
         end
     end

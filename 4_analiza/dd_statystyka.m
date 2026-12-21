@@ -1,73 +1,76 @@
-function [S, A, J, qKompromis] = dd_statystyka(T, cfg)
+function [statystyka, kompromis, statystykaJpeg, jakoscKompromisu] = dd_statystyka(pomiary, cfg)
 % Statystyka wariantow (srednia, odchylenie) i analiza kompromisu JPEG.
-    grupaWariant = ["PNG_original"; repmat("JPEG", numel(cfg.JAKOSCI_JPEG), 1); ...
+% pomiary: tabela z dd_przetworz_obraz (wiersz = obraz x wariant)
+    wariantGrupy = ["PNG_original"; repmat("JPEG", numel(cfg.JAKOSCI_JPEG), 1); ...
         "PNG_ponowny"; "TIFF_brak_kompresji"; "TIFF_LZW"];
-    grupaQ = [NaN; cfg.JAKOSCI_JPEG(:); NaN(3,1)];
-    S = repmat(pustyWierszStatystyki(), numel(grupaWariant), 1);
+    jakoscGrupy = [NaN; cfg.JAKOSCI_JPEG(:); NaN(3,1)];
+    statystyka = repmat(pustyWierszStatystyki(), numel(wariantGrupy), 1);
 
-    for k = 1:numel(grupaWariant)
-        idx = T.Wariant == grupaWariant(k);
-        if grupaWariant(k) == "JPEG"
-            idx = idx & T.JPEG_Q == grupaQ(k);
+    for nrGrupy = 1:numel(wariantGrupy)
+        wybrane = pomiary.Wariant == wariantGrupy(nrGrupy);
+        if wariantGrupy(nrGrupy) == "JPEG"
+            wybrane = wybrane & pomiary.JPEG_Q == jakoscGrupy(nrGrupy);
         end
-        S(k).Wariant = grupaWariant(k);
-        S(k).JPEG_Q = grupaQ(k);
-        S(k).Liczba = sum(idx);
-        [S(k).Rozmiar_sredni_KiB, S(k).Rozmiar_std_KiB] = statystyki(T.Rozmiar_KiB(idx));
-        [S(k).PSNR_sredni_dB, S(k).PSNR_std_dB] = statystyki(T.PSNR_dB(idx));
-        [S(k).SSIM_sredni, S(k).SSIM_std] = statystyki(T.SSIM(idx));
-        [S(k).Mbps30_srednio, S(k).Mbps30_std] = statystyki(T.Mbps_30(idx));
-        [S(k).PSNR_ROI_sredni_dB, S(k).PSNR_ROI_std_dB] = statystyki(T.PSNR_ROI_dB(idx));
-        [S(k).Wsp_RAW_sredni, ~] = statystyki(T.Wsp_RAW(idx));
+        statystyka(nrGrupy).Wariant = wariantGrupy(nrGrupy);
+        statystyka(nrGrupy).JPEG_Q = jakoscGrupy(nrGrupy);
+        statystyka(nrGrupy).Liczba = sum(wybrane);
+        [statystyka(nrGrupy).Rozmiar_sredni_KiB, statystyka(nrGrupy).Rozmiar_std_KiB] = sredniaIOdchylenie(pomiary.Rozmiar_KiB(wybrane));
+        [statystyka(nrGrupy).PSNR_sredni_dB, statystyka(nrGrupy).PSNR_std_dB] = sredniaIOdchylenie(pomiary.PSNR_dB(wybrane));
+        [statystyka(nrGrupy).SSIM_sredni, statystyka(nrGrupy).SSIM_std] = sredniaIOdchylenie(pomiary.SSIM(wybrane));
+        [statystyka(nrGrupy).Mbps30_srednio, statystyka(nrGrupy).Mbps30_std] = sredniaIOdchylenie(pomiary.Mbps_30(wybrane));
+        [statystyka(nrGrupy).PSNR_ROI_sredni_dB, statystyka(nrGrupy).PSNR_ROI_std_dB] = sredniaIOdchylenie(pomiary.PSNR_ROI_dB(wybrane));
+        [statystyka(nrGrupy).Wsp_RAW_sredni, ~] = sredniaIOdchylenie(pomiary.Wsp_RAW(wybrane));
     end
-    S = struct2table(S);
+    statystyka = struct2table(statystyka);
 
-    J = sortrows(S(S.Wariant == "JPEG" & S.Liczba > 0, :), 'JPEG_Q');
-    A = J(:, {'JPEG_Q','Liczba','Rozmiar_sredni_KiB','PSNR_sredni_dB', ...
+    statystykaJpeg = sortrows(statystyka(statystyka.Wariant == "JPEG" & statystyka.Liczba > 0, :), 'JPEG_Q');
+    kompromis = statystykaJpeg(:, {'JPEG_Q','Liczba','Rozmiar_sredni_KiB','PSNR_sredni_dB', ...
         'SSIM_sredni','Mbps30_srednio'});
-    A.Przyrost_Mbps30 = nan(height(A), 1);
-    A.Przyrost_PSNR_dB = nan(height(A), 1);
-    A.dB_na_100_Mbps = nan(height(A), 1);
-    A.Wskaznik_kompromisu = nan(height(A), 1);
-    A.Punkt_kompromisu = false(height(A), 1);
-    qKompromis = NaN;
-    if height(A) >= 2
-        A.Przyrost_Mbps30(2:end) = diff(A.Mbps30_srednio);
-        A.Przyrost_PSNR_dB(2:end) = diff(A.PSNR_sredni_dB);
-        A.dB_na_100_Mbps(2:end) = 100 * A.Przyrost_PSNR_dB(2:end) ./ ...
-            A.Przyrost_Mbps30(2:end);
+    liczbaJakosci = height(kompromis);
+    kompromis.Przyrost_Mbps30 = nan(liczbaJakosci, 1);
+    kompromis.Przyrost_PSNR_dB = nan(liczbaJakosci, 1);
+    kompromis.dB_na_100_Mbps = nan(liczbaJakosci, 1);
+    kompromis.Wskaznik_kompromisu = nan(liczbaJakosci, 1);
+    kompromis.Punkt_kompromisu = false(liczbaJakosci, 1);
+    jakoscKompromisu = NaN;
+    if liczbaJakosci >= 2
+        kompromis.Przyrost_Mbps30(2:end) = diff(kompromis.Mbps30_srednio);
+        kompromis.Przyrost_PSNR_dB(2:end) = diff(kompromis.PSNR_sredni_dB);
+        kompromis.dB_na_100_Mbps(2:end) = 100 * kompromis.Przyrost_PSNR_dB(2:end) ./ ...
+            kompromis.Przyrost_Mbps30(2:end);
     end
-    if height(A) >= 3
-        x = normalizuj(A.Mbps30_srednio);
-        y = normalizuj(A.PSNR_sredni_dB);
-        A.Wskaznik_kompromisu = y - x;
-        if any(isfinite(A.Wskaznik_kompromisu))
-            [~, k] = max(A.Wskaznik_kompromisu);
-            A.Punkt_kompromisu(k) = true;
-            qKompromis = A.JPEG_Q(k);
+    if liczbaJakosci >= 3
+        przeplywnoscZnormalizowana = normalizuj(kompromis.Mbps30_srednio);
+        psnrZnormalizowany = normalizuj(kompromis.PSNR_sredni_dB);
+        kompromis.Wskaznik_kompromisu = psnrZnormalizowany - przeplywnoscZnormalizowana;
+        if any(isfinite(kompromis.Wskaznik_kompromisu))
+            [~, indeksNajlepszego] = max(kompromis.Wskaznik_kompromisu);
+            kompromis.Punkt_kompromisu(indeksNajlepszego) = true;
+            jakoscKompromisu = kompromis.JPEG_Q(indeksNajlepszego);
         end
     end
 end
 
-function [sr, odch] = statystyki(x)
-    x = double(x);
-    x = x(~isnan(x));
-    if isempty(x)
-        sr = NaN; odch = NaN;
-    elseif all(isinf(x) & x > 0)
-        sr = Inf; odch = 0;
+function [srednia, odchylenie] = sredniaIOdchylenie(wartosci)
+% Pomija NaN; same +Inf (obraz identyczny z oryginalem) daje Inf i odchylenie 0.
+    wartosci = double(wartosci);
+    wartosci = wartosci(~isnan(wartosci));
+    if isempty(wartosci)
+        srednia = NaN; odchylenie = NaN;
+    elseif all(isinf(wartosci) & wartosci > 0)
+        srednia = Inf; odchylenie = 0;
     else
-        x = x(isfinite(x));
-        if isempty(x)
-            sr = NaN; odch = NaN;
+        wartosci = wartosci(isfinite(wartosci));
+        if isempty(wartosci)
+            srednia = NaN; odchylenie = NaN;
         else
-            sr = mean(x); odch = std(x);
+            srednia = mean(wartosci); odchylenie = std(wartosci);
         end
     end
 end
 
-function R = pustyWierszStatystyki()
-    R = struct('Wariant', "", 'JPEG_Q', NaN, 'Liczba', 0, ...
+function wiersz = pustyWierszStatystyki()
+    wiersz = struct('Wariant', "", 'JPEG_Q', NaN, 'Liczba', 0, ...
         'Rozmiar_sredni_KiB', NaN, 'Rozmiar_std_KiB', NaN, ...
         'PSNR_sredni_dB', NaN, 'PSNR_std_dB', NaN, ...
         'SSIM_sredni', NaN, 'SSIM_std', NaN, ...
@@ -76,11 +79,12 @@ function R = pustyWierszStatystyki()
         'Wsp_RAW_sredni', NaN);
 end
 
-function x = normalizuj(x)
-    zakres = max(x) - min(x);
-    if zakres <= 0 || ~all(isfinite(x))
-        x = nan(size(x));
+function wartosci = normalizuj(wartosci)
+% Skalowanie do przedzialu [0, 1]
+    zakres = max(wartosci) - min(wartosci);
+    if zakres <= 0 || ~all(isfinite(wartosci))
+        wartosci = nan(size(wartosci));
     else
-        x = (x - min(x)) / zakres;
+        wartosci = (wartosci - min(wartosci)) / zakres;
     end
 end

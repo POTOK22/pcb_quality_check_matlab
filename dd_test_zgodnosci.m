@@ -4,51 +4,51 @@ function ok = dd_test_zgodnosci(katalogNowy, katalogWzorzec)
 %         dd_test_zgodnosci(nowy, wzorzec)
 % Zwraca true, gdy wszystkie porownywane pliki sa zgodne (tolerancja 1e-9).
     if nargin < 2
-        baza = fileparts(mfilename('fullpath'));
-        d = dir(fullfile(baza, dd_konfiguracja().FOLDER_WYNIKOW, 'DefectDet_wyniki_*'));
-        d = d([d.isdir]);
-        d = d(arrayfun(@(x) exist(fullfile(x.folder, x.name, ...
-            'wyniki_szczegolowe.csv'), 'file') == 2, d));
-        if numel(d) < 2
+        folderGlowny = fileparts(mfilename('fullpath'));
+        folderyWynikow = dir(fullfile(folderGlowny, dd_konfiguracja().FOLDER_WYNIKOW, 'DefectDet_wyniki_*'));
+        folderyWynikow = folderyWynikow([folderyWynikow.isdir]);
+        folderyWynikow = folderyWynikow(arrayfun(@(folder) exist(fullfile(folder.folder, folder.name, ...
+            'wyniki_szczegolowe.csv'), 'file') == 2, folderyWynikow));
+        if numel(folderyWynikow) < 2
             error('Potrzebne sa co najmniej 2 kompletne foldery wynikow.');
         end
-        [~, k] = sort({d.name});
-        d = d(k);
-        katalogNowy = fullfile(d(end).folder, d(end).name);
-        katalogWzorzec = fullfile(d(end-1).folder, d(end-1).name);
+        [~, kolejnosc] = sort({folderyWynikow.name});
+        folderyWynikow = folderyWynikow(kolejnosc);
+        katalogNowy = fullfile(folderyWynikow(end).folder, folderyWynikow(end).name);
+        katalogWzorzec = fullfile(folderyWynikow(end-1).folder, folderyWynikow(end-1).name);
     end
     fprintf('Nowy:    %s\nWzorzec: %s\n', katalogNowy, katalogWzorzec);
 
     pliki = {'wyniki_szczegolowe.csv', 'statystyka.csv', 'kompromis_JPEG.csv'};
     ok = true;
-    for f = 1:numel(pliki)
-        A = readtable(fullfile(katalogNowy, pliki{f}));
-        B = readtable(fullfile(katalogWzorzec, pliki{f}));
-        zgodny = isequal(size(A), size(B)) && ...
-            isequal(A.Properties.VariableNames, B.Properties.VariableNames);
+    for nrPliku = 1:numel(pliki)
+        tabelaNowa = readtable(fullfile(katalogNowy, pliki{nrPliku}));
+        tabelaWzorzec = readtable(fullfile(katalogWzorzec, pliki{nrPliku}));
+        zgodny = isequal(size(tabelaNowa), size(tabelaWzorzec)) && ...
+            isequal(tabelaNowa.Properties.VariableNames, tabelaWzorzec.Properties.VariableNames);
         if zgodny
-            for v = 1:width(A)
-                a = A{:, v}; b = B{:, v};
-                if isnumeric(a) || islogical(a)
-                    a = double(a); b = double(b);
-                    rowne = (abs(a - b) <= 1e-9 * max(1, abs(b))) | ...
-                        (isnan(a) & isnan(b)) | (a == b);
+            for nrKolumny = 1:width(tabelaNowa)
+                kolumnaNowa = tabelaNowa{:, nrKolumny}; kolumnaWzorca = tabelaWzorzec{:, nrKolumny};
+                if isnumeric(kolumnaNowa) || islogical(kolumnaNowa)
+                    kolumnaNowa = double(kolumnaNowa); kolumnaWzorca = double(kolumnaWzorca);
+                    rowne = (abs(kolumnaNowa - kolumnaWzorca) <= 1e-9 * max(1, abs(kolumnaWzorca))) | ...
+                        (isnan(kolumnaNowa) & isnan(kolumnaWzorca)) | (kolumnaNowa == kolumnaWzorca);
                     if ~all(rowne)
                         zgodny = false;
-                        fprintf('  %s: rozni sie kolumna %s\n', pliki{f}, ...
-                            A.Properties.VariableNames{v});
+                        fprintf('  %s: rozni sie kolumna %s\n', pliki{nrPliku}, ...
+                            tabelaNowa.Properties.VariableNames{nrKolumny});
                     end
-                elseif ~isequal(string(a), string(b))
+                elseif ~isequal(string(kolumnaNowa), string(kolumnaWzorca))
                     zgodny = false;
-                    fprintf('  %s: rozni sie kolumna %s\n', pliki{f}, ...
-                        A.Properties.VariableNames{v});
+                    fprintf('  %s: rozni sie kolumna %s\n', pliki{nrPliku}, ...
+                        tabelaNowa.Properties.VariableNames{nrKolumny});
                 end
             end
         else
-            fprintf('  %s: inny rozmiar lub kolumny\n', pliki{f});
+            fprintf('  %s: inny rozmiar lub kolumny\n', pliki{nrPliku});
         end
         if zgodny, wynik = 'OK'; else, wynik = 'ROZNICA'; end
-        fprintf('%-24s %s\n', pliki{f}, wynik);
+        fprintf('%-24s %s\n', pliki{nrPliku}, wynik);
         ok = ok && zgodny;
     end
     if ok

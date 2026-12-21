@@ -1,68 +1,70 @@
-function [J, bajty, cel, czasy, S] = dd_kompresja(I, typ, q, katalogTmp, kanal, strumien, idObrazu)
+function [obrazOdebrany, rozmiarPlikuB, sciezkaPliku, czasy, statystykiKanalu] = dd_kompresja( ...
+        obraz, formatPliku, jakoscJpeg, katalogTymczasowy, parametryKanalu, strumienLosowy, idObrazu)
 % Tor transmisji obrazu: koder -> [kanal z ramkowaniem] -> dekoder.
-% Koduje obraz I wybranym formatem, dekoduje go po "odbiorze" i zwraca
-% obraz J oraz rozmiar zakodowanego pliku [B].
-%   typ: 'JPEG' (q = Quality), 'PNG_ponowny', 'TIFF_brak_kompresji', 'TIFF_LZW'
+% Koduje obraz wybranym formatem, dekoduje go po "odbiorze" i zwraca
+% obraz odebrany oraz rozmiar zakodowanego pliku [B].
+%   formatPliku: 'JPEG' (jakoscJpeg = Quality), 'PNG_ponowny',
+%                'TIFF_brak_kompresji', 'TIFF_LZW'
 % czasy: [kodowanie, dekodowanie] w sekundach (razem z zapisem/odczytem pliku)
-% kanal (opcjonalnie, cfg.KANAL): gdy podany i WLACZ = true, bajty pliku przechodza
-% przez dd_kanal (ramki, CRC-32, bledy, utrata, ARQ), a dekoder czyta plik
-% odebrany. S: statystyki kanalu + dekodowanie_ok ([] bez kanalu).
-% Bez argumentu kanal dziala dokladnie jak wczesniej (dd_przetworz_obraz).
-    if nargin < 5, kanal = []; end
-    if nargin < 6, strumien = []; end
+% parametryKanalu (opcjonalnie, cfg.KANAL): gdy podane i WLACZ = true, bajty pliku
+% przechodza przez dd_kanal (ramki, CRC-32, bledy, utrata, ARQ), a dekoder czyta
+% plik odebrany. statystykiKanalu: statystyki z dd_kanal + dekodowanie_ok
+% ([] bez kanalu). Bez kanalu dziala dokladnie jak wczesniej (dd_przetworz_obraz).
+    if nargin < 5, parametryKanalu = []; end
+    if nargin < 6, strumienLosowy = []; end
     if nargin < 7, idObrazu = 0; end
-    doZapisu = I;
-    switch typ
+    obrazDoZapisu = obraz;
+    switch formatPliku
         case 'JPEG'
-            cel = fullfile(katalogTmp, 'proba.jpg');
-            if isa(I, 'uint16')
-                doZapisu = uint8(round(double(I) / 257));
+            sciezkaPliku = fullfile(katalogTymczasowy, 'proba.jpg');
+            if isa(obraz, 'uint16')
+                obrazDoZapisu = uint8(round(double(obraz) / 257));
             end
-            arg = {'jpg', 'Quality', q};
+            argumentyZapisu = {'jpg', 'Quality', jakoscJpeg};
         case 'PNG_ponowny'
-            cel = fullfile(katalogTmp, 'proba.png');
-            arg = {'png'};
+            sciezkaPliku = fullfile(katalogTymczasowy, 'proba.png');
+            argumentyZapisu = {'png'};
         case 'TIFF_brak_kompresji'
-            cel = fullfile(katalogTmp, 'proba.tif');
-            arg = {'tif', 'Compression', 'none'};
+            sciezkaPliku = fullfile(katalogTymczasowy, 'proba.tif');
+            argumentyZapisu = {'tif', 'Compression', 'none'};
         case 'TIFF_LZW'
-            cel = fullfile(katalogTmp, 'proba.tif');
-            arg = {'tif', 'Compression', 'lzw'};
+            sciezkaPliku = fullfile(katalogTymczasowy, 'proba.tif');
+            argumentyZapisu = {'tif', 'Compression', 'lzw'};
         otherwise
-            error('Nieznany typ kompresji: %s', typ);
+            error('Nieznany format pliku: %s', formatPliku);
     end
-    t = tic;
-    imwrite(doZapisu, cel, arg{:});
-    czasy = toc(t);
-    d = dir(cel);
-    bajty = d.bytes;
+    stoper = tic;
+    imwrite(obrazDoZapisu, sciezkaPliku, argumentyZapisu{:});
+    czasy = toc(stoper);
+    infoPliku = dir(sciezkaPliku);
+    rozmiarPlikuB = infoPliku.bytes;
 
-    S = [];
-    zKanalem = ~isempty(kanal) && kanal.WLACZ;
+    statystykiKanalu = [];
+    zKanalem = ~isempty(parametryKanalu) && parametryKanalu.WLACZ;
     if zKanalem
-        fid = fopen(cel, 'r');  dane = fread(fid, Inf, '*uint8');  fclose(fid);
-        [odebrane, S] = dd_kanal(dane, kanal, strumien, idObrazu);
-        [~, nazwa, ext] = fileparts(cel);
-        cel = fullfile(katalogTmp, [nazwa '_odebrany' ext]);
-        fid = fopen(cel, 'w');  fwrite(fid, odebrane, 'uint8');  fclose(fid);
+        idPliku = fopen(sciezkaPliku, 'r');  bajtyPliku = fread(idPliku, Inf, '*uint8');  fclose(idPliku);
+        [bajtyOdebrane, statystykiKanalu] = dd_kanal(bajtyPliku, parametryKanalu, strumienLosowy, idObrazu);
+        [~, nazwaPliku, rozszerzenie] = fileparts(sciezkaPliku);
+        sciezkaPliku = fullfile(katalogTymczasowy, [nazwaPliku '_odebrany' rozszerzenie]);
+        idPliku = fopen(sciezkaPliku, 'w');  fwrite(idPliku, bajtyOdebrane, 'uint8');  fclose(idPliku);
     end
 
-    t = tic;
+    stoper = tic;
     if zKanalem
         % plik moze byc uszkodzony (bez ARQ): dekoder nie moze zatrzymac badania
-        S.dekodowanie_ok = true;
+        statystykiKanalu.dekodowanie_ok = true;
         try
-            J = imread(cel);
-            if ~isequal(size(J), size(doZapisu)), error('zly rozmiar'); end
+            obrazOdebrany = imread(sciezkaPliku);
+            if ~isequal(size(obrazOdebrany), size(obrazDoZapisu)), error('zly rozmiar'); end
         catch
-            J = zeros(size(doZapisu), 'like', doZapisu);
-            S.dekodowanie_ok = false;
+            obrazOdebrany = zeros(size(obrazDoZapisu), 'like', obrazDoZapisu);
+            statystykiKanalu.dekodowanie_ok = false;
         end
     else
-        J = imread(cel);
+        obrazOdebrany = imread(sciezkaPliku);
     end
-    czasy(2) = toc(t);
-    if strcmp(typ, 'JPEG') && isa(I, 'uint16')
-        J = uint16(double(J) * 257);
+    czasy(2) = toc(stoper);
+    if strcmp(formatPliku, 'JPEG') && isa(obraz, 'uint16')
+        obrazOdebrany = uint16(double(obrazOdebrany) * 257);
     end
 end

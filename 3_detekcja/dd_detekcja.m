@@ -1,42 +1,49 @@
-function D = dd_detekcja(I, model, prog)
+function detekcje = dd_detekcja(obraz, model, progPewnosci)
 % Wykrywa wady na jednym obrazie PCB (uint8/uint16, szary lub RGB).
 % model: struktura z dd_model_detekcji.mat (patrz dd_trenuj_detektor)
-% prog:  minimalna pewnosc; domyslnie prog dobrany na walidacji
-% D: tabela bbox ([x y w h] w pikselach obrazu, od 0 jak w COCO), klasa, pewnosc
-    if nargin < 3, prog = model.prog; end
+% progPewnosci: minimalna pewnosc; domyslnie prog dobrany na walidacji
+% detekcje: tabela bbox ([x y w h] w pikselach obrazu, od 0 jak w COCO), klasa, pewnosc
+    if nargin < 3, progPewnosci = model.prog; end
     NMS_IOU = 0.5;
+    KROK_SIATKI = 8;                     % piksele wejscia sieci na komorke wyjscia
 
-    I = im2uint8(I);
-    if size(I,3) == 1, I = repmat(I, 1, 1, 3); end
-    X = imresize(I, model.skala);
-    h = ceil(size(X,1)/16)*16;  w = ceil(size(X,2)/16)*16;
-    X = padarray(X, [h - size(X,1), w - size(X,2)], 'replicate', 'post');
-    X = dlarray(single(X) - model.srednia, 'SSCB');
+    obraz = im2uint8(obraz);
+    if size(obraz,3) == 1, obraz = repmat(obraz, 1, 1, 3); end
+    wejscie = imresize(obraz, model.skala);
+    wysokosc = ceil(size(wejscie,1)/16)*16;  szerokosc = ceil(size(wejscie,2)/16)*16;
+    wejscie = padarray(wejscie, [wysokosc - size(wejscie,1), szerokosc - size(wejscie,2)], 'replicate', 'post');
+    wejscie = dlarray(single(wejscie) - model.srednia, 'SSCB');
 
-    Y = extractdata(predict(model.net, X));
-    [gx, gy] = meshgrid(((1:size(Y,2)) - 0.5) * 8, ((1:size(Y,1)) - 0.5) * 8);
-    odl = exp(min(Y(:,:,1:4), 6)) * 8;
-    sig = @(v) 1 ./ (1 + exp(-v));
-    [pk, kl] = max(sig(Y(:,:,6:end)), [], 3);
-    pewnosc = sig(Y(:,:,5)) .* pk;
+    wyjscie = extractdata(predict(model.net, wejscie));
+    [srodekX, srodekY] = meshgrid(((1:size(wyjscie,2)) - 0.5) * KROK_SIATKI, ...
+        ((1:size(wyjscie,1)) - 0.5) * KROK_SIATKI);
+    odleglosciKrawedzi = exp(min(wyjscie(:,:,1:4), 6)) * KROK_SIATKI;   % lewo, gora, prawo, dol
+    sigmoida = @(v) 1 ./ (1 + exp(-v));
+    [pewnoscKlasy, indeksKlasy] = max(sigmoida(wyjscie(:,:,6:end)), [], 3);
+    pewnosc = sigmoida(wyjscie(:,:,5)) .* pewnoscKlasy;
 
-    ok = pewnosc(:) >= prog;
-    odl = reshape(odl, [], 4);
-    P = [gx(:) - odl(:,1), gy(:) - odl(:,2), gx(:) + odl(:,3), gy(:) + odl(:,4)] / model.skala;
-    P = double(P(ok,:));  s = double(pewnosc(ok));  k = kl(ok);
-    P(:,[1 3]) = min(max(P(:,[1 3]), 0), size(I,2));
-    P(:,[2 4]) = min(max(P(:,[2 4]), 0), size(I,1));
+    powyzejProgu = pewnosc(:) >= progPewnosci;
+    odleglosciKrawedzi = reshape(odleglosciKrawedzi, [], 4);
+    narozniki = [srodekX(:) - odleglosciKrawedzi(:,1), srodekY(:) - odleglosciKrawedzi(:,2), ...
+        srodekX(:) + odleglosciKrawedzi(:,3), srodekY(:) + odleglosciKrawedzi(:,4)] / model.skala;
+    narozniki = double(narozniki(powyzejProgu,:));
+    pewnosci = double(pewnosc(powyzejProgu));
+    klasyDetekcji = indeksKlasy(powyzejProgu);
+    narozniki(:,[1 3]) = min(max(narozniki(:,[1 3]), 0), size(obraz,2));
+    narozniki(:,[2 4]) = min(max(narozniki(:,[2 4]), 0), size(obraz,1));
 
     % NMS: zostaje najpewniejszy z nakladajacych sie prostokatow
-    [s, por] = sort(s(:), 'descend');  P = P(por,:);  k = k(por);  k = k(:);
-    zostaw = true(numel(s), 1);
-    B = [P(:,1:2), P(:,3:4) - P(:,1:2)];
-    for i = 1:numel(s)
-        if ~zostaw(i), continue; end
-        r = (i+1:numel(s)).';
-        r = r(zostaw(r));
-        zostaw(r(dd_iou(B(i,:), B(r,:)) > NMS_IOU)) = false;
+    [pewnosci, kolejnosc] = sort(pewnosci(:), 'descend');
+    narozniki = narozniki(kolejnosc,:);
+    klasyDetekcji = klasyDetekcji(kolejnosc);  klasyDetekcji = klasyDetekcji(:);
+    zostaw = true(numel(pewnosci), 1);
+    prostokaty = [narozniki(:,1:2), narozniki(:,3:4) - narozniki(:,1:2)];   % [x y w h]
+    for nrDetekcji = 1:numel(pewnosci)
+        if ~zostaw(nrDetekcji), continue; end
+        pozostale = (nrDetekcji+1:numel(pewnosci)).';
+        pozostale = pozostale(zostaw(pozostale));
+        zostaw(pozostale(dd_iou(prostokaty(nrDetekcji,:), prostokaty(pozostale,:)) > NMS_IOU)) = false;
     end
-    D = table(B(zostaw,:), reshape(model.klasy(k(zostaw)), [], 1), s(zostaw), ...
+    detekcje = table(prostokaty(zostaw,:), reshape(model.klasy(klasyDetekcji(zostaw)), [], 1), pewnosci(zostaw), ...
         'VariableNames', {'bbox', 'klasa', 'pewnosc'});
 end
