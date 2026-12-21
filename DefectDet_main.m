@@ -24,7 +24,7 @@ n = numel(pliki);
 roi = dd_wczytaj_adnotacje(folder);
 fprintf('Obrazy: %d, adnotacje COCO dla %d obrazow.\n', n, roi.Count);
 
-katalog = fullfile(korzen, ['DefectDet_wyniki_' datestr(now, 'yyyymmdd_HHMMSS')]);
+katalog = fullfile(korzen, cfg.FOLDER_WYNIKOW, ['DefectDet_wyniki_' datestr(now, 'yyyymmdd_HHMMSS')]);
 katalogTmp = fullfile(katalog, '_tmp');
 katalogPrzykladow = fullfile(katalog, 'przyklady');
 mkdir(katalog);  mkdir(katalogTmp);

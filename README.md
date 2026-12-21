@@ -64,7 +64,7 @@ Ponowny trening detektora (ok. 1 h na CPU, nadpisuje `dd_model_detekcji.mat`):
 dd_sciezki; dd_trenuj_detektor('images')
 ```
 
-Wyniki trafiają do nowego folderu `DefectDet_wyniki_RRRRMMDD_GGMMSS/` (wykresy PNG, pliki CSV, `DefectDet_wyniki.xlsx`, `README_wyniki.txt`). Te foldery nie są wersjonowane.
+Każdy przebieg zapisuje się w nowym podfolderze `wyniki/DefectDet_wyniki_RRRRMMDD_GGMMSS/` (wykresy PNG, pliki CSV, `DefectDet_wyniki.xlsx`, `README_wyniki.txt`). Nazwę folderu `wyniki` można zmienić w `dd_konfiguracja.m` (`cfg.FOLDER_WYNIKOW`). Folder `wyniki/` nie jest wersjonowany.
 
 ## Etapy badania
 

@@ -1,11 +1,11 @@
 function ok = dd_test_zgodnosci(katalogNowy, katalogWzorzec)
 % Test regresji: porownuje pliki CSV z dwoch folderow wynikow.
-% Uzycie: dd_test_zgodnosci  - dwa najnowsze kompletne foldery DefectDet_wyniki_*
+% Uzycie: dd_test_zgodnosci  - dwa najnowsze kompletne foldery wyniki/DefectDet_wyniki_*
 %         dd_test_zgodnosci(nowy, wzorzec)
 % Zwraca true, gdy wszystkie porownywane pliki sa zgodne (tolerancja 1e-9).
     if nargin < 2
         baza = fileparts(mfilename('fullpath'));
-        d = dir(fullfile(baza, 'DefectDet_wyniki_*'));
+        d = dir(fullfile(baza, dd_konfiguracja().FOLDER_WYNIKOW, 'DefectDet_wyniki_*'));
         d = d([d.isdir]);
         d = d(arrayfun(@(x) exist(fullfile(x.folder, x.name, ...
             'wyniki_szczegolowe.csv'), 'file') == 2, d));

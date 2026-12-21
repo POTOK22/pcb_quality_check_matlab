@@ -5,6 +5,7 @@ function cfg = dd_konfiguracja()
     %% Dane
     cfg.FOLDER_OBRAZOW = 'images';        % wzgledem folderu DefectDet; '' = okno wyboru
     cfg.LICZBA_OBRAZOW = 50;              % Inf = wszystkie, 10 = szybki test
+    cfg.FOLDER_WYNIKOW = 'wyniki';        % wzgledem folderu DefectDet; tu trafia kazdy przebieg
 
     %% Kompresja (Etap 0: PSNR, SSIM, przeplywnosc)
     cfg.JAKOSCI_JPEG = [10 20 30 40 50 60 70 80 90 95 100];

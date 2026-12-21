@@ -3,7 +3,7 @@ images/*
 !images/defect_annotations.json
 
 # Wyniki przebiegow (generowane przez DefectDet_main)
-DefectDet_wyniki_*/
+wyniki/
 wyniki_etap2/
 
 # Stare wersje kodu
