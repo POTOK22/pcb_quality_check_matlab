@@ -1,0 +1,27 @@
+# Zbior zdjec PCB (ok. 1,6 GB) - trzymany lokalnie, w repo tylko adnotacje COCO
+images/*
+!images/defect_annotations.json
+
+# Wyniki przebiegow (generowane przez DefectDet_main)
+DefectDet_wyniki_*/
+wyniki_etap2/
+
+# Stare wersje kodu
+archiwum/
+
+# Posredni checkpoint treningu
+dd_model_detekcji_posredni.mat
+
+# Pliki tymczasowe MATLAB-a
+*.asv
+*.autosave
+*.m~
+slprj/
+*.slxc
+*.mex*
+codegen/
+
+# System
+Thumbs.db
+desktop.ini
+.DS_Store
