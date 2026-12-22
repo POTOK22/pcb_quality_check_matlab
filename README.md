@@ -46,7 +46,6 @@ Foldery odpowiadają blokom schematu architektury systemu.
 | `dd_model_detekcji.mat` | wytrenowany model detektora |
 | `dd_test_kanalu.m` | szybki test kanału transmisyjnego (bez obrazów i modelu) |
 | `dd_test_zgodnosci.m` | test regresji: porównanie CSV z dwóch przebiegów |
-| `docs/` | przykładowe wykresy do tego pliku |
 
 ## Uruchomienie
 
@@ -101,9 +100,6 @@ Wpływ kompresji JPEG na detekcję:
 
 **Wniosek:** JPEG Q = 30 to najniższa jakość, przy której detekcja nie traci więcej niż 5 punktów procentowych mAP50 i recall, a obraz jest ok. 40 razy mniejszy od PNG. Przy Q = 30 całkowite opóźnienie (95. percentyl) wynosi ok. 0,82 s na łączu 10 Mb/s i ok. 0,66 s na 1 Gb/s, co daje ponad 1 s zapasu przy założonym czasie cyklu 2 s.
 
-![PSNR w funkcji jakości JPEG](docs/02_PSNR_JPEG.png)
-![Detekcja w funkcji jakości JPEG](docs/10_detekcja_JPEG.png)
-![Opóźnienie inspekcji](docs/11_opoznienie.png)
 
 ## Założenia
 
